@@ -438,11 +438,20 @@ def from_eval_log(
         else:
             decode_cache = {}
     if eval_log.samples:
+        include_epoch_in_id = any(sample.epoch != 1 for sample in eval_log.samples)
         for i, inspect_sample in enumerate(eval_log.samples):
             sample_id_raw = getattr(inspect_sample, "id", i)
             if sample_id_raw is None:
                 sample_id_raw = i
-            sample_id = str(sample_id_raw)
+            epoch = inspect_sample.epoch
+            sample_id = (
+                f"{sample_id_raw}/{epoch}"
+                if include_epoch_in_id
+                else str(sample_id_raw)
+            )
+            source = {"sample_id": sample_id_raw, "epoch": epoch}
+            if sample_uuid := getattr(inspect_sample, "uuid", None):
+                source["sample_uuid"] = sample_uuid
 
             texts: list[Text] = []
             sample_tokens: list[TokenOrSeqRef] = []
@@ -480,6 +489,7 @@ def from_eval_log(
 
             sample = Sample(
                 id=sample_id,
+                metadata={"source": source},
                 texts=texts,
                 tokens=sample_tokens,
                 scores=scores,

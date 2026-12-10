@@ -109,7 +109,7 @@ for s in info.samples:
 `read_info` returns a `DocumentInfo`: `metadata` plus a list of summary
 dicts. Each summary carries `id`, `n_tokens`, `n_texts`, `n_spans`, score
 values, a truncated `text_preview`, plus optional `target` / `error` /
-`input_tokens` / `output_tokens` when present. **Sequences are not
+`input_tokens` / `output_tokens` / `source` when present. **Sequences are not
 included** — that is the whole point of the cheap header read.
 
 ### Random access with `read_samples`

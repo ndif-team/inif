@@ -56,6 +56,13 @@ def _sample_summary(sample: Sample, max_preview_chars: int) -> dict[str, Any]:
         "scores": [_score_summary(score) for score in sample.scores],
         "text_preview": text_preview[:max_preview_chars],
     }
+    source = sample.metadata.get("source")
+    if isinstance(source, dict) and "sample_id" in source and "epoch" in source:
+        summary["source"] = {
+            key: source[key]
+            for key in ("sample_id", "epoch", "sample_uuid")
+            if key in source
+        }
     if sample.target is not None:
         summary["target"] = sample.target
     if sample.error is not None:

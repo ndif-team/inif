@@ -2,6 +2,9 @@
 
 from types import SimpleNamespace
 
+import pytest
+
+from inif import read_info, read_samples
 from inif.converters._tokenize import messages_to_tokens
 from inif.converters.inspect_ai import (
     _convert_scores,
@@ -57,6 +60,7 @@ def _make_message(role, content):
 def _make_sample(messages, scores=None, target=None, sample_id=None, usage=None):
     return SimpleNamespace(
         id=sample_id,
+        epoch=1,
         messages=messages,
         scores=scores or {},
         target=target,
@@ -213,6 +217,28 @@ def test_from_eval_log_basic():
         ("user_0", "What is 2+2?"),
         ("assistant_0", "4"),
     ]
+
+
+@pytest.mark.parametrize("filename", ["run.inif", "run.inif.json"])
+def test_repeated_sample_id_across_epochs(tmp_path, filename):
+    first = _make_sample([], sample_id=7)
+    second = _make_sample([], sample_id=7)
+    second.epoch = 2
+    second.uuid = "second-episode"
+    doc = from_eval_log(
+        _make_eval_log(samples=[first, second]), tokenizer=_chat_tokenizer()
+    )
+    doc.samples[0].metadata["source"]["extra"] = "sample-only detail"
+    path = tmp_path / filename
+    doc.save(path)
+
+    rows = read_info(path).samples
+    assert [row["id"] for row in rows] == ["7/1", "7/2"]
+    assert [row["source"] for row in rows] == [
+        {"sample_id": 7, "epoch": 1},
+        {"sample_id": 7, "epoch": 2, "sample_uuid": "second-episode"},
+    ]
+    assert read_samples(path, [row["id"] for row in rows]) == doc.samples
 
 
 def test_from_eval_log_no_samples():
