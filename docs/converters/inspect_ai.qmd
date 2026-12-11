@@ -63,12 +63,34 @@ doc = from_eval_log(eval_log, tokenizer="meta-llama/Llama-3.1-8B")
 
 | `Sample` field | Inspect AI source |
 |---|---|
-| `id` | `inspect_sample.id` (coerced to str). |
+| `id` | Inspect sample ID as a string. If the log contains any epoch other than 1, all IDs use `<sample_id>/<epoch>`. |
+| `metadata["source"]` | Original `sample_id` (integer or string), `epoch`, and `sample_uuid` when available. |
 | `texts` | One `Text` per message extracted from `inspect_sample.messages`, with token offsets and per-section children for assistant turns (reasoning / content / tool_calls). |
 | `tokens` | `tokenizer.apply_chat_template(messages, tokenize=True)`. |
 | `scores` | `inspect_sample.scores` — one `SampleScore` per scorer. |
 | `target` | `str(inspect_sample.target)` if present. |
 | `input_tokens`, `output_tokens` | `inspect_sample.usage.input_tokens` / `.output_tokens`. |
+
+Use `read_info` to list the original sample ID and epoch for each INIF
+sample. For example, the INIF ID `"7/2"` corresponds to dataset sample
+`7` in epoch `2`. For older files whose summaries lack `source`, convert the
+original `.eval` again to record these fields.
+
+``` python
+from inspect_ai.log import read_eval_log_sample
+from inif import read_info, read_samples
+
+rows = read_info("run.inif").samples
+for row in rows:
+    print(row["id"], row["source"]["sample_id"], row["source"]["epoch"])
+
+row = rows[0]  # Open the first listed sample in both files.
+sample = read_samples("run.inif", row["id"])[0]
+source = row["source"]
+inspect_sample = read_eval_log_sample(
+    "run.eval", id=source["sample_id"], epoch=source["epoch"]
+)
+```
 
 ### Document metadata
 

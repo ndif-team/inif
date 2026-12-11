@@ -186,7 +186,7 @@ class DocumentInfo(BaseModel):
     Returned by :func:`read_info`. Carries the document's :class:`Metadata`
     and a compact summary dict per sample (``id``, ``n_tokens``, ``n_texts``,
     ``n_spans``, ``scores``, ``text_preview``, plus optional ``target`` /
-    ``error`` / ``input_tokens`` / ``output_tokens`` when present).
+    ``error`` / ``input_tokens`` / ``output_tokens`` and ``source`` when present).
 
     The full sequence list and full token streams are NOT included, so this
     is cheap to inspect even for very large documents.
