@@ -454,6 +454,22 @@ class Sample(BaseModel):
                     adjusted.append((start, end + delta))
             annotation.ranges = _merge_ranges(adjusted)
 
+        for span in self.spans:
+            adjusted_positions: list[int] = []
+            seen: set[int] = set()
+            for pos in span.positions:
+                if pos < index:
+                    expanded = (pos,)
+                elif pos > index:
+                    expanded = (pos + delta,)
+                else:
+                    expanded = range(index, index + len(replacement))
+                for new_pos in expanded:
+                    if new_pos not in seen:
+                        seen.add(new_pos)
+                        adjusted_positions.append(new_pos)
+            span.positions = adjusted_positions
+
         def _shift_text(text: Text) -> None:
             if text.start is None or text.end is None:
                 return

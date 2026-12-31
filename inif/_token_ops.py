@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 
 from inif.models import Sample, Sequence, TokenOrSeqRef
+from inif.sequences import _remap_sample_positions
 
 CompiledRegexTag = tuple[re.Pattern[str], str]
 PredicateTag = tuple[Callable[[TokenOrSeqRef], bool], str]
@@ -45,14 +46,6 @@ def _predicate_matches(
     token: TokenOrSeqRef, predicate_tags: list[PredicateTag]
 ) -> list[str]:
     return [tag for predicate, tag in predicate_tags if predicate(token)]
-
-
-def _remap_annotations(sample: Sample, old_to_new: list[tuple[int, int]]) -> None:
-    for annotation in sample.annotations:
-        ranges: list[tuple[int, int]] = []
-        for start, end in annotation.ranges:
-            ranges.append((old_to_new[start][0], old_to_new[end - 1][1]))
-        annotation.ranges = ranges
 
 
 def apply_regex_tags(
@@ -108,7 +101,7 @@ def apply_regex_tags(
             new_tokens.append(real_token)
         old_to_new.append((new_start, len(new_tokens)))
 
-    _remap_annotations(sample, old_to_new)
+    _remap_sample_positions(sample, old_to_new)
     sample.tokens = new_tokens
     for tag, positions in positions_by_tag.items():
         sample.annotate_positions(tag, positions)
@@ -166,7 +159,7 @@ def apply_predicate_tags(
             new_tokens.append(real_token)
         old_to_new.append((new_start, len(new_tokens)))
 
-    _remap_annotations(sample, old_to_new)
+    _remap_sample_positions(sample, old_to_new)
     sample.tokens = new_tokens
     for tag, positions in positions_by_tag.items():
         sample.annotate_positions(tag, positions)

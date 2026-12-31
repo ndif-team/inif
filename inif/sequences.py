@@ -286,13 +286,23 @@ def _remap_sample_positions(
     and the next text starts after it. Otherwise the partition would
     overlap, which breaks the per-message viewer's eye-toggle range.
     """
+    if not old_to_new:
+        return
     for annotation in sample.annotations:
         ranges: list[tuple[int, int]] = []
         for start, end in annotation.ranges:
             ranges.append((old_to_new[start][0], old_to_new[end - 1][1]))
         annotation.ranges = ranges
-    if not old_to_new:
-        return
+    for span in sample.spans:
+        remapped: list[int] = []
+        seen: set[int] = set()
+        for pos in span.positions:
+            new_start, new_end = old_to_new[pos]
+            for new_pos in range(new_start, new_end):
+                if new_pos not in seen:
+                    seen.add(new_pos)
+                    remapped.append(new_pos)
+        span.positions = remapped
     new_n = old_to_new[-1][1]
 
     def _remap_range(start: int, end: int) -> tuple[int, int]:

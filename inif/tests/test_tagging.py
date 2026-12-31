@@ -438,3 +438,61 @@ def test_tag_chat_roles_doc_basic():
     for sample in doc.samples:
         assert sample.annotation_positions("user")
         assert sample.annotation_positions("template")
+
+
+def test_dedup_tagging_and_replace_token_remap_texts_and_spans():
+    """Dedup, regex/predicate tagging, and token replacement keep texts/spans valid."""
+    from inif.models import (
+        InifDocument,
+        Metadata,
+        ModelInfo,
+        Sample,
+        Span,
+        Text,
+        TokenOrSeqRef,
+    )
+
+    shared = ["the", "quick", "brown", "fox", "jumps"]
+
+    def _make_sample(sid: str, tail: list[str]) -> Sample:
+        toks = [TokenOrSeqRef(id=i + 1, token=t) for i, t in enumerate(shared + tail)]
+        return Sample(
+            id=sid,
+            tokens=toks,
+            texts=[
+                Text(name="system", value=" ".join(shared), start=0, end=5),
+                Text(name="user", value=" ".join(tail), start=5, end=5 + len(tail)),
+            ],
+            spans=[Span(name="tail_span", positions=[5, 6])],
+        )
+
+    doc = InifDocument(
+        metadata=Metadata(model=ModelInfo(name="test")),
+        samples=[
+            _make_sample("s0", ["over", "dog", "one"]),
+            _make_sample("s1", ["over", "cat", "two"]),
+        ],
+    )
+    dedup = doc.deduplicate_sequences(min_length=5)
+    assert dedup.samples[0].spans[0].positions == [1, 2]
+    reloaded = InifDocument.from_dict(dedup.to_dict())
+    assert reloaded.samples[0].spans[0].positions == [1, 2]
+
+    doc_regex = dedup.model_copy(deep=True)
+    doc_regex.tag_by_regex(r"^brown$", "color")
+    sr = doc_regex.samples[0]
+    assert (sr.texts[0].start, sr.texts[0].end) == (0, 5)
+    assert (sr.texts[1].start, sr.texts[1].end) == (5, 8)
+    assert sr.spans[0].positions == [5, 6]
+
+    doc_pred = dedup.model_copy(deep=True)
+    doc_pred.tag_by_predicates([(lambda t: t.token == "fox", "animal")])
+    sp = doc_pred.samples[0]
+    assert (sp.texts[1].start, sp.texts[1].end) == (5, 8)
+    assert sp.spans[0].positions == [5, 6]
+
+    sr._replace_token_with_tokens(
+        0,
+        [TokenOrSeqRef(id=99, token="th"), TokenOrSeqRef(id=100, token="e")],
+    )
+    assert sr.spans[0].positions == [6, 7]
