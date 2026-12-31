@@ -3,16 +3,29 @@ from __future__ import annotations
 from inif.models import InifDocument, Sample, Sequence, Text, TokenOrSeqRef
 
 
-def _ngram_positions(tokens: list[str], n: int) -> dict[tuple[str, ...], list[int]]:
-    """Map each length-n contiguous n-gram in ``tokens`` to its start positions."""
+def _ngram_positions(
+    tokens: list[str | None], n: int
+) -> dict[tuple[str, ...], list[int]]:
+    """Map each length-n contiguous n-gram in ``tokens`` to its start positions.
+
+    ``None`` entries act as hard contiguity barriers (message boundaries and
+    skipped tokens) and are never included in any n-gram.
+    """
     positions: dict[tuple[str, ...], list[int]] = {}
-    for i in range(len(tokens) - n + 1):
-        positions.setdefault(tuple(tokens[i : i + n]), []).append(i)
+    run_start = 0
+    for i, tok in enumerate(tokens):
+        if tok is None:
+            run_start = i + 1
+            continue
+        if i - run_start + 1 >= n:
+            start = i - n + 1
+            window = tuple(t for t in tokens[start : i + 1] if t is not None)
+            positions.setdefault(window, []).append(start)
     return positions
 
 
 def _find_common_contiguous(
-    token_lists: list[list[str]], min_length: int
+    token_lists: list[list[str | None]], min_length: int
 ) -> list[list[str]]:
     """Find contiguous token subsequences (length ≥ ``min_length``) common to
     ALL ``token_lists``.
@@ -21,9 +34,7 @@ def _find_common_contiguous(
     memory per sample, not O(n^2)), intersect the keys across samples to get
     candidate anchors, then greedily extend each sample-0 occurrence rightward
     while every other sample has an occurrence of the current n-gram whose
-    next token matches. Candidate positions are
-    filtered as we extend, so total work is bounded by the matched length
-    summed across candidates.
+    next token matches. ``None`` entries act as hard contiguity barriers.
     """
     if not token_lists or min_length < 1:
         return []
@@ -49,6 +60,8 @@ def _find_common_contiguous(
             length = min_length
             while start0 + length < len(tl0):
                 next_tok = tl0[start0 + length]
+                if next_tok is None:
+                    break
                 new_others: list[list[int]] = []
                 all_extend = True
                 for i, positions in enumerate(others, start=1):
@@ -66,27 +79,43 @@ def _find_common_contiguous(
                     break
                 others = new_others
                 length += 1
-            results.add(tuple(tl0[start0 : start0 + length]))
+            results.add(
+                tuple(t for t in tl0[start0 : start0 + length] if t is not None)
+            )
 
     return [list(s) for s in results]
 
 
+def _is_token_subsequence(seq: list[str], existing: list[str]) -> bool:
+    """Return True if ``seq`` is a contiguous whole-token slice of ``existing``."""
+    n = len(seq)
+    if n == 0:
+        return True
+    limit = len(existing) - n + 1
+    if limit <= 0:
+        return False
+    first = seq[0]
+    pos = 0
+    while pos < limit:
+        try:
+            idx = existing.index(first, pos, limit)
+        except ValueError:
+            return False
+        if existing[idx : idx + n] == seq:
+            return True
+        pos = idx + 1
+    return False
+
+
 def _filter_maximal_sequences(seqs: list[list[str]]) -> list[list[str]]:
-    """Keep only the longest non-overlapping sequences (joined substring check)."""
+    """Keep only maximal sequences (whole-token subsequence check)."""
     if not seqs:
         return []
     # Sort by length descending
     sorted_seqs = sorted(seqs, key=lambda s: len(s), reverse=True)
     kept: list[list[str]] = []
     for seq in sorted_seqs:
-        joined = "\x00".join(seq)
-        is_sub = False
-        for existing in kept:
-            existing_joined = "\x00".join(existing)
-            if joined in existing_joined:
-                is_sub = True
-                break
-        if not is_sub:
+        if not any(_is_token_subsequence(seq, existing) for existing in kept):
             kept.append(seq)
     return kept
 
@@ -96,38 +125,31 @@ def _has_extra_fields(token: TokenOrSeqRef) -> bool:
     return bool(token.model_extra)
 
 
-def _clean_pairs(
-    sample: Sample,
-    sample_key: object = None,
-) -> list[tuple[str, int]]:
-    """Project a sample's tokens to (string, id) pairs, dropping refs and tokens
-    with extras. This matches the projection used by ``_find_common_contiguous``.
+def _clean_pairs(sample: Sample) -> list[tuple[str, int] | None]:
+    """Project a sample's tokens to ``(string, id)`` pairs with ``None`` barriers.
 
-    When ``sample_key`` is not ``None``, a unique-per-sample marker is
-    inserted BEFORE the first token of every chat message (every position
-    in ``sample.texts`` whose ``start > 0``). The marker breaks contiguity
-    in the projection: an n-gram that would have crossed a message
-    boundary now contains the marker, and because the marker carries
-    ``sample_key`` it can never appear in any other sample's projection
-    — so the cross-boundary n-gram drops out of the all-samples
-    intersection that powers dedup. Within-message runs (and runs that
-    *start* at a boundary token) don't include the marker and dedup
-    normally.
+    ``None`` is inserted BEFORE the first token of every chat message (every
+    position in ``sample.texts`` whose ``start > 0``) AND in place of any
+    skipped token (annotated positions, existing sequence refs, or tokens with
+    extra fields). Because ``None`` breaks contiguity in both
+    ``_find_common_contiguous`` and ``_capture_ids_for_sequence``, non-adjacent
+    clean runs can never be stitched across skipped tokens or message
+    boundaries, and barriers can never collide with real token strings or leak
+    into captured sequences.
     """
     annotated_positions: set[int] = set()
     for annotation in sample.annotations:
         for start, end in annotation.ranges:
             annotated_positions.update(range(start, end))
-    boundary_positions: set[int] = set()
-    if sample_key is not None:
-        for text in sample.texts:
-            if text.start is not None and text.start > 0:
-                boundary_positions.add(text.start)
-    pairs: list[tuple[str, int]] = []
+    boundary_positions: set[int] = {
+        text.start for text in sample.texts if text.start is not None and text.start > 0
+    }
+    pairs: list[tuple[str, int] | None] = []
     for i, t in enumerate(sample.tokens):
         if i in boundary_positions:
-            pairs.append((f"\x01BOUNDARY-{sample_key}-{i}\x01", -2))
+            pairs.append(None)
         if i in annotated_positions or t.is_sequence_ref or _has_extra_fields(t):
+            pairs.append(None)
             continue
         # Vocab tokens always have an int id (guaranteed by ``is_sequence_ref``
         # being False above); the assertion is for the type checker.
@@ -145,8 +167,10 @@ def _capture_ids_for_sequence(sample: Sample, seq_strs: list[str]) -> list[int] 
     n = len(seq_strs)
     for start in range(len(pairs) - n + 1):
         window = pairs[start : start + n]
-        if [s for s, _ in window] == seq_strs:
-            return [i for _, i in window]
+        if any(p is None for p in window):
+            continue
+        if [p[0] for p in window if p is not None] == seq_strs:
+            return [p[1] for p in window if p is not None]
     return None
 
 
@@ -355,8 +379,8 @@ def _deduplicate_sequences(
         return doc
 
     token_lists = [
-        [s for s, _ in _clean_pairs(sample, sample_key=i)]
-        for i, sample in enumerate(doc.samples)
+        [p[0] if p is not None else None for p in _clean_pairs(sample)]
+        for sample in doc.samples
     ]
 
     common = _find_common_contiguous(token_lists, min_length)

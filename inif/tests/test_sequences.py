@@ -236,3 +236,46 @@ def test_expanded_tokens_drop_sequence_provenance(doc_for_dedup):
             assert t.sequence_id is None
             assert t.id == expected_id
         assert sample.tokens[3].sequence_id is None
+
+
+def test_dedup_does_not_stitch_across_annotated_tokens():
+    """Annotated positions act as hard contiguity barriers."""
+    from inif.models import (
+        InifDocument,
+        Metadata,
+        ModelInfo,
+        Sample,
+        TokenOrSeqRef,
+    )
+
+    def _make_sample(sid: str, toks: list[str], ann_pos: int | None = None) -> Sample:
+        s = Sample(
+            id=sid,
+            tokens=[TokenOrSeqRef(id=i + 1, token=t) for i, t in enumerate(toks)],
+        )
+        if ann_pos is not None:
+            s.annotate_positions("role", [ann_pos])
+        return s
+
+    doc = InifDocument(
+        metadata=Metadata(model=ModelInfo(name="test")),
+        samples=[
+            _make_sample("s0", ["a", "b", "X", "c", "d"], ann_pos=2),
+            _make_sample("s1", ["a", "b", "c", "d"]),
+        ],
+    )
+    deduped = doc.deduplicate_sequences(min_length=4)
+    assert deduped.sequences == []
+
+
+def test_filter_maximal_sequences_uses_whole_token_boundaries():
+    """Partial-token character substrings must not drop shorter sequences."""
+    from inif.sequences import _filter_maximal_sequences
+
+    seqs = [
+        ["x_foo", "bar_y", "z"],
+        ["foo", "bar"],
+    ]
+    kept = _filter_maximal_sequences(seqs)
+    assert ["foo", "bar"] in kept
+    assert ["x_foo", "bar_y", "z"] in kept
